@@ -1,18 +1,17 @@
-[package]
-name = "web_splats"
+[workspace]
+members = ["splats_core", "renderer", "viewer", "render", "video"]
+resolver = "2"
+
+[workspace.package]
 version = "0.1.0"
 edition = "2021"
 authors = ["Simon Niedermayr", "Josef Stumpfegger"]
 description = "3D Gaussian Splatting Viewer"
 
-# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
-
-[dependencies]
+[workspace.dependencies]
 wgpu = { version = "25.0" }
 winit = "0.30.12"
-cgmath = { version = "0.18.0", features = [
-    "bytemuck",
-], git = 'https://github.com/rustgd/cgmath' }
+cgmath = { version = "0.18.0", features = ["bytemuck"], git = 'https://github.com/rustgd/cgmath' }
 env_logger = "0.11"
 clap = { version = "4.5.45", features = ["derive"] }
 bytemuck = { version = "1.23.2", features = ["derive"] }
@@ -29,7 +28,6 @@ image = "0.25.6"
 indicatif = "0.18.0"
 zip = { version = "0.6.6", default-features = false, features = ["deflate"] }
 
-
 egui = "0.32.0"
 egui-wgpu = "0.32.0"
 egui-winit = { version = "0.32.0", features = [], default-features = false }
@@ -37,46 +35,19 @@ egui_plot = "0.33.0"
 egui_dnd = "0.13.0"
 
 rand = "0.9.2"
-npyz = { version = "0.8.4", features = ["npz", "half"], optional = true }
+npyz = { version = "0.8.4", features = ["npz", "half"] }
 futures-intrusive = "0.5.0"
-splines = { features = [
-    "cgmath",
-], git = "https://github.com/KeKsBoTer/splines" }
-
-[dev-dependencies]
-wasm-bindgen-cli = "=0.2.106"
-
-[lib]
-path = "src/lib.rs"
-crate-type = ["cdylib", "rlib"]
-
-[[bin]]
-name = "viewer"
-
-[[bin]]
-name = "video"
-required-features = ["video"]
-
-[features]
-npz = ["dep:npyz"]
-video = []
-
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+splines = { features = ["cgmath"], git = "https://github.com/KeKsBoTer/splines" }
 pollster = { version = "0.4.0", features = ["macro"] }
-
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-
 getrandom = { version = "0.3.3", features = ["wasm_js"] }
 wasm-bindgen = "=0.2.106"
 console_error_panic_hook = "0.1.7"
 wasm-bindgen-futures = "0.4.42"
 console_log = "1"
-log = "0.4"
 web-time = "1.1.0"
 web-sys = { version = "0.3.69", features = ["Window", "Document", "Element", "HtmlCanvasElement", "Performance"] }
 js-sys = "0.3"
 
-[profile.web-release]
-inherits = "release"
-opt-level = "s"
-strip = "debuginfo"
+[profile.release]
+lto = true
+codegen-units = 1

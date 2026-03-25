@@ -1,6 +1,5 @@
 use cgmath::Vector2;
 use clap::Parser;
-
 use image::{ImageBuffer, Rgb};
 use indicatif::{ProgressIterator, ProgressStyle};
 use std::{
@@ -8,42 +7,37 @@ use std::{
     path::PathBuf,
     time::Duration,
 };
-use web_splats::{
-    io, smoothstep, Animation, GaussianRenderer, PointCloud, Scene, SceneCamera, SplattingArgs,
-    TrackingShot, WGPUContext,
-};
+
+use renderer::{GaussianRenderer, GpuPointCloud, SplattingArgs, WGPUContext};
+use splats_core::animation::{Animation, TrackingShot};
+use splats_core::camera::PerspectiveCamera;
+use splats_core::io::{GenericGaussianPointCloud, InputSource};
+use splats_core::scene::{Scene, SceneCamera};
 
 #[derive(Debug, Parser)]
 #[command(author, version)]
-#[command(about = "Dataset offline renderer. Renders to PNG files", long_about = None)]
+#[command(about = "Video/animation renderer. Renders to PNG frames", long_about = None)]
 struct Opt {
-    /// input file
     input: PathBuf,
-
-    /// scene json file
     scene: PathBuf,
-
-    /// image output directory
     video_out: PathBuf,
-
-    /// maximum allowed Spherical Harmonics (SH) degree
     #[arg(long, default_value_t = 3)]
     max_sh_deg: u32,
-
-    /// duration of animation
-    /// if not set, the duration is determined by the number of cameras in the scene (1 sec per camera)
     #[arg(long)]
     duration: Option<f32>,
-
     #[arg(long, default_value_t = 30)]
     fps: u32,
+}
+
+pub fn smoothstep(x: f32) -> f32 {
+    x * x * (3.0 - 2.0 * x)
 }
 
 async fn render_tracking_shot(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     renderer: &mut GaussianRenderer,
-    pc: PointCloud,
+    pc: GpuPointCloud,
     cameras: Vec<SceneCamera>,
     video_out: &PathBuf,
     duration: Option<Duration>,
@@ -96,12 +90,7 @@ async fn render_tracking_shot(
     for i in (0..num_frames).progress_with_style(pb_style) {
         let dt = Duration::from_secs_f32(1. / (fps as f32));
         state_time += dt;
-        // let mut cam = animation.update(if state_time >= init_duration {
-        //     dt
-        // } else {
-        //     Duration::ZERO
-        //     // dt.mul_f32()
-        // });
+
         animation.set_progress(smoothstep(
             state_time.as_secs_f32() / video_duration.as_secs_f32(),
         ));
@@ -111,7 +100,6 @@ async fn render_tracking_shot(
             label: Some("render encoder"),
         });
         cam.fit_near_far(pc.bbox());
-        // first render to lazy init sorter stuff
         renderer.prepare(
             &mut encoder,
             device,
@@ -129,6 +117,8 @@ async fn render_tracking_shot(
                 scene_center: None,
                 scene_extend: None,
                 background_color: wgpu::Color::TRANSPARENT,
+                sort: true,
+                rasterize: true,
             },
             &mut None,
         );
@@ -160,13 +150,11 @@ async fn render_tracking_shot(
 
 #[pollster::main]
 async fn main() {
-    #[cfg(not(target_arch = "wasm32"))]
     env_logger::init();
     let opt = Opt::parse();
 
     println!("reading scene file '{}'", opt.scene.to_string_lossy());
 
-    // TODO this is suboptimal as it is never closed
     let mut ply_file = File::open(&opt.input).unwrap();
     let scene_file = File::open(opt.scene).unwrap();
 
@@ -177,8 +165,8 @@ async fn main() {
     let queue = &wgpu_context.queue;
 
     println!("reading point cloud file '{}'", opt.input.to_string_lossy());
-    let pc_raw = io::GenericGaussianPointCloud::load(&mut ply_file).unwrap();
-    let pc = PointCloud::new(device, pc_raw).unwrap();
+    let pc_raw = GenericGaussianPointCloud::load(InputSource::File(&mut ply_file)).unwrap();
+    let pc = GpuPointCloud::new(device, pc_raw).unwrap();
 
     let mut renderer = GaussianRenderer::new(
         device,
@@ -186,6 +174,7 @@ async fn main() {
         wgpu::TextureFormat::Rgba32Float,
         pc.sh_deg(),
         pc.compressed(),
+        wgpu_context.adapter.get_info().backend,
     )
     .await;
 
@@ -232,9 +221,9 @@ pub async fn download_texture(
 
     encoder.copy_texture_to_buffer(
         texture.as_image_copy(),
-        wgpu::ImageCopyBufferBase {
+        wgpu::ImageCopyBuffer {
             buffer: &staging_buffer,
-            layout: wgpu::ImageDataLayout {
+            layout: wgpu::TexelCopyBufferLayout {
                 offset: 0,
                 bytes_per_row: Some(bytes_per_row),
                 rows_per_image: Some(fb_size.height),
@@ -248,7 +237,6 @@ pub async fn download_texture(
         let data = download_buffer(&staging_buffer, device, queue).await;
 
         let buf: Vec<u8> = data
-            .to_vec()
             .chunks_exact(16)
             .flat_map(|c| {
                 let r = f32::from_le_bytes(c[0..4].try_into().unwrap()).clamp(0., 1.);
@@ -269,7 +257,6 @@ async fn download_buffer<T: Clone>(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
 ) -> Vec<T> {
-    // copy buffer data
     let download_buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("Download buffer"),
         size: buffer.size(),
@@ -282,7 +269,6 @@ async fn download_buffer<T: Clone>(
     encoder.copy_buffer_to_buffer(buffer, 0, &download_buffer, 0, buffer.size());
     queue.submit([encoder.finish()]);
 
-    // download buffer
     let buffer_slice = download_buffer.slice(..);
     let (tx, rx) = futures_intrusive::channel::shared::oneshot_channel();
     buffer_slice.map_async(wgpu::MapMode::Read, move |result| tx.send(result).unwrap());

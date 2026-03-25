@@ -1,21 +1,26 @@
+mod controller;
+pub mod ui;
+pub mod utils;
+
 use std::{
     io::{Read, Seek},
     path::PathBuf,
     sync::Arc,
 };
 
-use renderer::Display;
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::{Duration, Instant};
 #[cfg(target_arch = "wasm32")]
 use web_time::{Duration, Instant};
-use wgpu::Backends;
 
-use cgmath::{Deg, EuclideanSpace, Point3, Quaternion, UlpsEq, Vector2, Vector3};
+use cgmath::{Deg, EuclideanSpace, One, Point3, Quaternion, UlpsEq, Vector2, Vector3};
 use egui::FullOutput;
-use num_traits::One;
 
-use utils::key_to_num;
+use renderer::ui_renderer::EguiWGPU;
+use renderer::Display;
+use renderer::{GPUStopwatch, GpuPointCloud};
+use renderer::{GaussianRenderer, SplattingArgs};
+
 #[cfg(not(target_arch = "wasm32"))]
 use utils::RingBuffer;
 
@@ -29,98 +34,18 @@ use winit::{
     window::Window,
 };
 
-mod animation;
-mod ui;
-pub use animation::{Animation, Sampler, TrackingShot, Transition};
-mod camera;
-pub use camera::{Camera, PerspectiveCamera, PerspectiveProjection};
-mod controller;
-pub use controller::CameraController;
-mod pointcloud;
-pub use pointcloud::PointCloud;
-
-pub mod io;
-
-mod renderer;
-pub use renderer::{GaussianRenderer, SplattingArgs};
-
-mod scene;
-use crate::utils::GPUStopwatch;
-
-pub use self::scene::{Scene, SceneCamera, Split};
-
-pub mod gpu_rs;
-mod ui_renderer;
-mod uniform;
-mod utils;
+use controller::{CameraController, Touch, TouchPhase};
+use splats_core::animation::{Animation, TrackingShot, Transition};
+use splats_core::camera::{Camera, PerspectiveCamera, PerspectiveProjection};
+pub use splats_core::io::{GenericGaussianPointCloud, InputSource};
+use splats_core::scene::{Scene, SceneCamera, Split};
 
 pub struct RenderConfig {
     pub no_vsync: bool,
     pub hdr: bool,
 }
 
-pub struct WGPUContext {
-    pub device: wgpu::Device,
-    pub queue: wgpu::Queue,
-    pub adapter: wgpu::Adapter,
-}
-
-impl WGPUContext {
-    pub async fn new_instance() -> Self {
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::all(),
-            ..Default::default()
-        });
-
-        return WGPUContext::new(&instance, None).await;
-    }
-
-    pub async fn new(instance: &wgpu::Instance, surface: Option<&wgpu::Surface<'static>>) -> Self {
-        let adapter = wgpu::util::initialize_adapter_from_env_or_default(instance, surface)
-            .await
-            .unwrap();
-        log::info!("using {}", adapter.get_info().name);
-
-        #[cfg(target_arch = "wasm32")]
-        let required_features = wgpu::Features::default();
-        #[cfg(not(target_arch = "wasm32"))]
-        let required_features = wgpu::Features::TIMESTAMP_QUERY
-            | wgpu::Features::TEXTURE_FORMAT_16BIT_NORM
-            | wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES
-            | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;
-
-        let adapter_limits = adapter.limits();
-
-        let (device, queue) = adapter
-            .request_device(&wgpu::DeviceDescriptor {
-                required_features,
-                #[cfg(not(target_arch = "wasm32"))]
-                required_limits: wgpu::Limits {
-                    max_storage_buffer_binding_size: adapter_limits.max_storage_buffer_binding_size,
-                    max_storage_buffers_per_shader_stage: 12,
-                    max_compute_workgroup_storage_size: 1 << 15,
-                    ..adapter_limits
-                },
-
-                #[cfg(target_arch = "wasm32")]
-                required_limits: wgpu::Limits {
-                    max_compute_workgroup_storage_size: 1 << 15,
-                    ..adapter_limits
-                },
-                label: None,
-                memory_hints: wgpu::MemoryHints::Performance,
-                trace: wgpu::Trace::Off,
-            })
-            .await
-            .unwrap();
-
-        Self {
-            device,
-            queue,
-            adapter,
-        }
-    }
-}
+pub use renderer::WGPUContext;
 
 pub struct WindowContext {
     wgpu_context: WGPUContext,
@@ -129,7 +54,7 @@ pub struct WindowContext {
     window: Arc<Window>,
     scale_factor: f32,
 
-    pc: PointCloud,
+    pc: GpuPointCloud,
     pointcloud_file_path: Option<PathBuf>,
     renderer: GaussianRenderer,
     animation: Option<(Animation<PerspectiveCamera>, bool)>,
@@ -137,7 +62,7 @@ pub struct WindowContext {
     scene: Option<Scene>,
     scene_file_path: Option<PathBuf>,
     current_view: Option<usize>,
-    ui_renderer: ui_renderer::EguiWGPU,
+    ui_renderer: EguiWGPU,
     fps: f32,
     ui_visible: bool,
 
@@ -154,10 +79,9 @@ pub struct WindowContext {
 }
 
 impl WindowContext {
-    // Creating some of the wgpu types requires async code
     async fn new<R: Read + Seek + Send + Sync + 'static>(
         window: Window,
-        input: io::InputSource<R>,
+        input: InputSource<R>,
         render_config: &RenderConfig,
     ) -> anyhow::Result<Self> {
         let mut size = window.inner_size();
@@ -208,8 +132,8 @@ impl WindowContext {
         };
         surface.configure(&device, &config);
 
-        let pc_raw = io::GenericGaussianPointCloud::load(input)?;
-        let pc = PointCloud::new(&device, pc_raw)?;
+        let pc_raw = GenericGaussianPointCloud::load(input)?;
+        let pc = GpuPointCloud::new(&device, pc_raw)?;
         log::info!("loaded point cloud with {:} points", pc.num_points());
 
         let renderer = GaussianRenderer::new(
@@ -237,8 +161,7 @@ impl WindowContext {
 
         let mut controller = CameraController::new(0.1, 0.05);
         controller.center = pc.center();
-        // controller.up = pc.up;
-        let ui_renderer = ui_renderer::EguiWGPU::new(device, surface_format, &window);
+        let ui_renderer = EguiWGPU::new(device, surface_format, &window);
 
         let display = Display::new(
             device,
@@ -277,7 +200,6 @@ impl WindowContext {
                 rasterize: true,
             },
             pc,
-            // camera: view_camera,
             controller,
             ui_renderer,
             fps: 0.,
@@ -302,13 +224,13 @@ impl WindowContext {
         if let Some(file_path) = &self.pointcloud_file_path {
             log::info!("reloading volume from {:?}", file_path);
             let input = if file_path.is_dir() {
-                io::InputSource::Path(file_path.clone())
+                InputSource::Path(file_path.clone())
             } else {
                 let file = std::fs::File::open(file_path)?;
-                io::InputSource::File(file)
+                InputSource::File(file)
             };
-            let pc_raw = io::GenericGaussianPointCloud::load(input)?;
-            self.pc = PointCloud::new(&self.wgpu_context.device, pc_raw)?;
+            let pc_raw = GenericGaussianPointCloud::load(input)?;
+            self.pc = GpuPointCloud::new(&self.wgpu_context.device, pc_raw)?;
         } else {
             return Err(anyhow::anyhow!("no pointcloud file path present"));
         }
@@ -346,7 +268,6 @@ impl WindowContext {
         }
     }
 
-    /// returns whether redraw is required
     fn ui(&mut self) -> (bool, egui::FullOutput) {
         self.ui_renderer.begin_frame(&self.window);
         let request_redraw = ui::ui(self);
@@ -356,9 +277,7 @@ impl WindowContext {
         return (request_redraw, shapes);
     }
 
-    /// returns whether the sceen changed and we need a redraw
     fn update(&mut self, dt: Duration) {
-        // ema fps update
         let fps = 1.0 / dt.as_secs_f32();
         if self.fps.is_nan() || self.fps.is_infinite() {
             self.fps = fps;
@@ -371,7 +290,7 @@ impl WindowContext {
         }
         if let Some((next_camera, playing)) = &mut self.animation {
             if self.controller.user_inptut {
-                self.cancle_animation()
+                self.cancel_animation()
             } else {
                 let dt = if *playing { dt } else { Duration::ZERO };
                 self.splatting_args.camera = next_camera.update(dt);
@@ -388,7 +307,6 @@ impl WindowContext {
             self.controller
                 .update_camera(&mut self.splatting_args.camera, dt);
 
-            // check if camera moved out of selected view
             if let Some(idx) = self.current_view {
                 if let Some(scene) = &self.scene {
                     if let Some(camera) = scene.camera(idx) {
@@ -426,7 +344,6 @@ impl WindowContext {
             ..Default::default()
         });
         let view_srgb = output.texture.create_view(&Default::default());
-        // do prepare stuff
 
         let mut encoder =
             self.wgpu_context
@@ -552,7 +469,7 @@ impl WindowContext {
         }
     }
 
-    fn cancle_animation(&mut self) {
+    fn cancel_animation(&mut self) {
         self.animation.take();
         self.controller.reset_to_camera(self.splatting_args.camera);
     }
@@ -630,7 +547,7 @@ pub fn smoothstep(x: f32) -> f32 {
 }
 
 pub async fn open_window<R: Read + Seek + Send + Sync + 'static>(
-    input: io::InputSource<R>,
+    input: InputSource<R>,
     scene_file: Option<R>,
     config: RenderConfig,
     pointcloud_file_path: Option<PathBuf>,
@@ -648,16 +565,6 @@ pub async fn open_window<R: Read + Seek + Send + Sync + 'static>(
         }
     });
 
-    // let window_size = if let Some(scene) = &scene {
-    //     let camera = scene.camera(0).unwrap();
-    //     let factor = 1200. / camera.width as f32;
-    //     LogicalSize::new(
-    //         (camera.width as f32 * factor) as u32,
-    //         (camera.height as f32 * factor) as u32,
-    //     )
-    // } else {
-    //     LogicalSize::new(800, 600)
-    // };
     let window_size = LogicalSize::new(800, 600);
     let window_attributes = Window::default_attributes()
         .with_inner_size(window_size)
@@ -673,7 +580,6 @@ pub async fn open_window<R: Read + Seek + Send + Sync + 'static>(
     #[cfg(target_arch = "wasm32")]
     {
         use winit::platform::web::WindowExtWebSys;
-        // On wasm, append the canvas to the document body
         web_sys::window()
             .and_then(|win| win.document())
             .and_then(|doc| {
@@ -695,7 +601,6 @@ pub async fn open_window<R: Read + Seek + Send + Sync + 'static>(
             .expect("couldn't append canvas to document body");
     }
 
-    // limit the redraw rate to the monitor refresh rate
     let min_wait = window
         .current_monitor()
         .map(|m| {
@@ -727,163 +632,183 @@ pub async fn open_window<R: Read + Seek + Send + Sync + 'static>(
     let mut last = Instant::now();
 
     #[allow(deprecated)]
-    event_loop.run(move |event,target| 
-        
-        match event {
-            Event::NewEvents(e) =>  match e{
-                winit::event::StartCause::ResumeTimeReached { .. }=>{
+    event_loop
+        .run(move |event, target| match event {
+            Event::NewEvents(e) => match e {
+                winit::event::StartCause::ResumeTimeReached { .. } => {
                     state.window.request_redraw();
                 }
-                _=>{}
+                _ => {}
             },
-        Event::WindowEvent {
-            ref event,
-            window_id,
-        } if window_id == state.window.id() && !state.ui_renderer.on_event(&state.window,event) => match event {
-            WindowEvent::Resized(physical_size) => {
-                state.resize(*physical_size, None);
+            Event::WindowEvent {
+                ref event,
+                window_id,
+            } if window_id == state.window.id()
+                && !state.ui_renderer.on_event(&state.window, event) =>
+            {
+                match event {
+                    WindowEvent::Resized(physical_size) => {
+                        state.resize(*physical_size, None);
+                    }
+                    WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                        state.scale_factor = *scale_factor as f32;
+                    }
+                    WindowEvent::CloseRequested => {
+                        log::info!("close!");
+                        target.exit()
+                    }
+                    WindowEvent::ModifiersChanged(m) => {
+                        state.controller.alt_pressed = m.state().alt_key();
+                    }
+                    WindowEvent::KeyboardInput { event, .. } => {
+                        if let PhysicalKey::Code(key) = event.physical_key {
+                            if event.state == ElementState::Released {
+                                if key == KeyCode::KeyT {
+                                    if state.animation.is_none() {
+                                        state.start_tracking_shot();
+                                    } else {
+                                        state.stop_animation()
+                                    }
+                                } else if key == KeyCode::KeyU {
+                                    state.ui_visible = !state.ui_visible;
+                                } else if key == KeyCode::KeyC {
+                                    state.save_view();
+                                } else if key == KeyCode::KeyR && state.controller.alt_pressed {
+                                    if let Err(err) = state.reload() {
+                                        log::error!("failed to reload volume: {:?}", err);
+                                    }
+                                } else if let Some(scene) = &state.scene {
+                                    let new_camera = if let Some(num) = utils::key_to_num(key) {
+                                        Some(num as usize)
+                                    } else if key == KeyCode::KeyR {
+                                        Some((rand::random::<u32>() as usize) % scene.num_cameras())
+                                    } else if key == KeyCode::KeyN {
+                                        scene.nearest_camera(
+                                            state.splatting_args.camera.position,
+                                            None,
+                                        )
+                                    } else if key == KeyCode::PageUp {
+                                        Some(
+                                            state.current_view.map_or(0, |v| v + 1)
+                                                % scene.num_cameras(),
+                                        )
+                                    } else if key == KeyCode::KeyT {
+                                        Some(
+                                            state.current_view.map_or(0, |v| v + 1)
+                                                % scene.num_cameras(),
+                                        )
+                                    } else if key == KeyCode::PageDown {
+                                        Some(
+                                            state.current_view.map_or(0, |v| v - 1)
+                                                % scene.num_cameras(),
+                                        )
+                                    } else {
+                                        None
+                                    };
+
+                                    if let Some(new_camera) = new_camera {
+                                        state.set_scene_camera(new_camera);
+                                    }
+                                }
+                            }
+                            state
+                                .controller
+                                .process_keyboard(key, event.state == ElementState::Pressed);
+                        }
+                    }
+                    WindowEvent::MouseWheel { delta, .. } => match delta {
+                        winit::event::MouseScrollDelta::LineDelta(_, dy) => {
+                            state.controller.process_scroll(*dy)
+                        }
+                        winit::event::MouseScrollDelta::PixelDelta(p) => {
+                            state.controller.process_scroll(p.y as f32 / 100.)
+                        }
+                    },
+                    WindowEvent::MouseInput {
+                        state: button_state,
+                        button,
+                        ..
+                    } => match button {
+                        winit::event::MouseButton::Left => {
+                            state.controller.left_mouse_pressed =
+                                *button_state == ElementState::Pressed
+                        }
+                        winit::event::MouseButton::Right => {
+                            state.controller.right_mouse_pressed =
+                                *button_state == ElementState::Pressed
+                        }
+                        _ => {}
+                    },
+                    WindowEvent::Touch(touch) => {
+                        let touch_phase = match touch.phase {
+                            WinitTouchPhase::Started => TouchPhase::Started,
+                            WinitTouchPhase::Moved => TouchPhase::Moved,
+                            WinitTouchPhase::Ended => TouchPhase::Ended,
+                            WinitTouchPhase::Cancelled => TouchPhase::Cancelled,
+                        };
+
+                        let controller_touch = Touch {
+                            id: touch.id,
+                            position: (touch.location.x as f32, touch.location.y as f32),
+                            phase: touch_phase,
+                        };
+
+                        state.controller.process_touch(controller_touch);
+                    }
+                    WindowEvent::RedrawRequested => {
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if !config.no_vsync {
+                            target.set_control_flow(ControlFlow::wait_duration(min_wait));
+                        }
+                        #[cfg(target_arch = "wasm32")]
+                        target.set_control_flow(ControlFlow::Poll);
+                        let now = Instant::now();
+                        let dt = now - last;
+                        last = now;
+
+                        let old_settings = state.splatting_args.clone();
+                        state.update(dt);
+
+                        let (redraw_ui, shapes) = state.ui();
+
+                        let resolution_change = state.splatting_args.viewport
+                            != Vector2::new(state.config.width, state.config.height);
+
+                        let request_redraw =
+                            old_settings != state.splatting_args || resolution_change;
+
+                        if request_redraw || redraw_ui {
+                            state.fps = (1. / dt.as_secs_f32()) * 0.05 + state.fps * 0.95;
+                            match state.render(request_redraw, state.ui_visible.then_some(shapes)) {
+                                Ok(_) => {}
+                                Err(wgpu::SurfaceError::Lost) => {
+                                    state.resize(state.window.inner_size(), None)
+                                }
+                                Err(wgpu::SurfaceError::OutOfMemory) => target.exit(),
+                                Err(e) => println!("error: {:?}", e),
+                            }
+                        }
+                        #[cfg(target_arch = "wasm32")]
+                        {
+                            state.window.request_redraw();
+                        }
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if config.no_vsync {
+                            state.window.request_redraw();
+                        }
+                    }
+                    _ => {}
+                }
             }
-            WindowEvent::ScaleFactorChanged {
-                scale_factor,
+            Event::DeviceEvent {
+                event: DeviceEvent::MouseMotion { delta },
                 ..
-            } => {
-                state.scale_factor = *scale_factor as f32;
-            }
-            WindowEvent::CloseRequested => {log::info!("close!");target.exit()},
-            WindowEvent::ModifiersChanged(m)=>{
-                state.controller.alt_pressed = m.state().alt_key();
-            }
-            WindowEvent::KeyboardInput { event, .. } => {
-                if let PhysicalKey::Code(key) = event.physical_key{
-                if event.state == ElementState::Released{
-
-                    if key == KeyCode::KeyT{
-                        if state.animation.is_none(){
-                            state.start_tracking_shot();
-                        }else{
-                            state.stop_animation()
-                        }
-                    }else if key == KeyCode::KeyU{
-                        state.ui_visible = !state.ui_visible;
-                        
-                    }else if key == KeyCode::KeyC{
-                        state.save_view();
-                    } else  if key == KeyCode::KeyR && state.controller.alt_pressed{
-                        if let Err(err) = state.reload(){
-                            log::error!("failed to reload volume: {:?}", err);
-                        }   
-                    }else if let Some(scene) = &state.scene{
-
-                        let new_camera = 
-                        if let Some(num) = key_to_num(key){
-                            Some(num as usize)
-                        }
-                        else if key == KeyCode::KeyR{
-                            Some((rand::random::<u32>() as usize)%scene.num_cameras())
-                        }else if key == KeyCode::KeyN{
-                            scene.nearest_camera(state.splatting_args.camera.position,None)
-                        }else if key == KeyCode::PageUp{
-                            Some(state.current_view.map_or(0, |v|v+1) % scene.num_cameras())
-                        }else if key == KeyCode::KeyT{
-                            Some(state.current_view.map_or(0, |v|v+1) % scene.num_cameras())
-                        }
-                        else if key == KeyCode::PageDown{
-                            Some(state.current_view.map_or(0, |v|v-1) % scene.num_cameras())
-                        }else{None};
-
-                        if let Some(new_camera) = new_camera{
-                            state.set_scene_camera(new_camera);
-                        }
-                    }
-                }
-                state
-                    .controller
-                    .process_keyboard(key, event.state == ElementState::Pressed);
-            }
-            }
-            WindowEvent::MouseWheel { delta, .. } => match delta {
-                winit::event::MouseScrollDelta::LineDelta(_, dy) => {
-                    state.controller.process_scroll(*dy )
-                }
-                winit::event::MouseScrollDelta::PixelDelta(p) => {
-                    state.controller.process_scroll(p.y as f32 / 100.)
-                }
-            },
-            WindowEvent::MouseInput { state:button_state, button, .. }=>{
-                match button {
-                    winit::event::MouseButton::Left =>                         state.controller.left_mouse_pressed = *button_state == ElementState::Pressed,
-                    winit::event::MouseButton::Right => state.controller.right_mouse_pressed = *button_state == ElementState::Pressed,
-                    _=>{}
-                }
-            }
-            WindowEvent::Touch(touch) => {
-                let touch_phase = match touch.phase {
-                    WinitTouchPhase::Started => controller::TouchPhase::Started,
-                    WinitTouchPhase::Moved => controller::TouchPhase::Moved,
-                    WinitTouchPhase::Ended => controller::TouchPhase::Ended,
-                    WinitTouchPhase::Cancelled => controller::TouchPhase::Cancelled,
-                };
-                
-                let controller_touch = controller::Touch {
-                    id: touch.id,
-                    position: (touch.location.x as f32, touch.location.y as f32),
-                    phase: touch_phase,
-                };
-                
-                state.controller.process_touch(controller_touch);
-            }
-            WindowEvent::RedrawRequested => {
-                #[cfg(not(target_arch = "wasm32"))]
-                if !config.no_vsync{
-                    // make sure the next redraw is called with a small delay
-                    target.set_control_flow(ControlFlow::wait_duration(min_wait));
-                }
-                #[cfg(target_arch = "wasm32")]
-                target.set_control_flow(ControlFlow::Poll);
-                let now = Instant::now();
-                let dt = now-last;
-                last = now;
-
-                let old_settings = state.splatting_args.clone();
-                state.update(dt);
-
-                let (redraw_ui,shapes) = state.ui();
-
-                let resolution_change = state.splatting_args.viewport != Vector2::new(state.config.width, state.config.height);
-
-                let request_redraw = old_settings != state.splatting_args || resolution_change;
-    
-                if request_redraw || redraw_ui{
-                    state.fps = (1. / dt.as_secs_f32()) * 0.05 + state.fps * 0.95;
-                    match state.render(request_redraw,state.ui_visible.then_some(shapes)) {
-                        Ok(_) => {}
-                        // Reconfigure the surface if lost
-                        Err(wgpu::SurfaceError::Lost) => state.resize(state.window.inner_size(), None),
-                        // The system is out of memory, we should probably quit
-                        Err(wgpu::SurfaceError::OutOfMemory) =>target.exit(),
-                        // All other errors (Outdated, Timeout) should be resolved by the next frame
-                        Err(e) => println!("error: {:?}", e),
-                    }
-                }
-                #[cfg(target_arch = "wasm32")]
-                {
-                    state.window.request_redraw();
-                }
-                #[cfg(not(target_arch = "wasm32"))]
-                if config.no_vsync{
-                    state.window.request_redraw();
-                }
-            }
+            } => state
+                .controller
+                .process_mouse(delta.0 as f32, delta.1 as f32),
             _ => {}
-        },
-        Event::DeviceEvent {
-            event: DeviceEvent::MouseMotion{ delta, },
-            .. // We're not using device_id currently
-        } => {
-            state.controller.process_mouse(delta.0 as f32, delta.1 as f32)
-        }
-        _ => {},
-    }).unwrap();
+        })
+        .unwrap();
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -902,7 +827,7 @@ pub async fn run_wasm(
     let scene_reader = scene.map(|d: Vec<u8>| Cursor::new(d));
 
     wasm_bindgen_futures::spawn_local(open_window(
-        crate::io::InputSource::File(pc_reader),
+        InputSource::File(pc_reader),
         scene_reader,
         RenderConfig {
             no_vsync: false,

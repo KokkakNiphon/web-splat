@@ -4,12 +4,13 @@ use std::time::Duration;
 #[cfg(target_arch = "wasm32")]
 use web_time::Duration;
 
-#[cfg(not(target_arch = "wasm32"))]
-use crate::renderer::DEFAULT_KERNEL_SIZE;
-use crate::{controller::ControlMode, SceneCamera, Split, WindowContext};
+use super::WindowContext;
+use crate::controller::ControlMode;
 use cgmath::{Euler, Matrix3, Quaternion};
 #[cfg(not(target_arch = "wasm32"))]
 use egui::Vec2b;
+use renderer::DEFAULT_KERNEL_SIZE;
+use splats_core::scene::{SceneCamera, Split};
 
 #[cfg(target_arch = "wasm32")]
 use egui::{Align2, Vec2};
@@ -49,11 +50,11 @@ pub(crate) fn ui(state: &mut WindowContext) -> bool {
         .show(ctx, |ui| {
             use egui::TextStyle;
             egui::Grid::new("timing").num_columns(2).show(ui, |ui| {
-                ui.colored_label(egui::Color32::WHITE, "FPS");
+                ui.colored_label(Color32::WHITE, "FPS");
                 ui.label(format!("{:}", state.fps as u32));
                 ui.end_row();
 
-                ui.colored_label(egui::Color32::WHITE, "Frame Time");
+                ui.colored_label(Color32::WHITE, "Frame Time");
                 if state.fps > 0.0 {
                     ui.label(format!("{:.2} ms", 1000.0 / state.fps));
                 } else {
@@ -63,7 +64,7 @@ pub(crate) fn ui(state: &mut WindowContext) -> bool {
 
                 #[cfg(not(target_arch = "wasm32"))]
                 {
-                    ui.colored_label(egui::Color32::WHITE, "Visible points");
+                    ui.colored_label(Color32::WHITE, "Visible points");
                     ui.label(format!(
                         "{:} ({:.2}%)",
                         format_thousands(num_drawn),
@@ -76,10 +77,6 @@ pub(crate) fn ui(state: &mut WindowContext) -> bool {
                 {
                     use winit::platform::web::WindowExtWebSys;
                     if let Some(perf) = web_sys::window().and_then(|w| w.performance()) {
-                        // This is a non-standard API, mostly Chrome/Edge
-                        // We need to use js_sys::Reflect to access "memory" property if not exposing in web_sys types directly yet
-                        // Or checks if web_sys has `memory()` method on Performance.
-                        // Check `web_sys` docs or just try accessing via Reflect for safety.
                         let mem: wasm_bindgen::JsValue =
                             js_sys::Reflect::get(&perf, &"memory".into())
                                 .unwrap_or(wasm_bindgen::JsValue::UNDEFINED);
@@ -87,7 +84,7 @@ pub(crate) fn ui(state: &mut WindowContext) -> bool {
                             let used = js_sys::Reflect::get(&mem, &"usedJSHeapSize".into())
                                 .unwrap_or(wasm_bindgen::JsValue::from_f64(0.0));
                             if let Some(used_num) = used.as_f64() {
-                                ui.colored_label(egui::Color32::WHITE, "Mem (JS Heap)");
+                                ui.colored_label(Color32::WHITE, "Mem (JS Heap)");
                                 ui.label(format!("{:.1} MB", used_num / 1024.0 / 1024.0));
                                 ui.end_row();
                             }
@@ -95,7 +92,7 @@ pub(crate) fn ui(state: &mut WindowContext) -> bool {
                     }
                 }
 
-                ui.colored_label(egui::Color32::WHITE, "Backend");
+                ui.colored_label(Color32::WHITE, "Backend");
                 ui.label(format!(
                     "{:?}",
                     state.wgpu_context.adapter.get_info().backend
@@ -153,11 +150,7 @@ pub(crate) fn ui(state: &mut WindowContext) -> bool {
                             ControlMode::Orbit,
                             "Orbit",
                         );
-                        ui.selectable_value(
-                            &mut state.controller.mode,
-                            ControlMode::Fly,
-                            "WASM (Fly)",
-                        );
+                        ui.selectable_value(&mut state.controller.mode, ControlMode::Fly, "Fly");
                     });
                 ui.end_row();
 
@@ -273,12 +266,10 @@ pub(crate) fn ui(state: &mut WindowContext) -> bool {
                     ui.end_row();
                     if let Some(path) = &state.pointcloud_file_path {
                         ui.strong("File:");
-                        let text = path.to_string_lossy().to_string();
-
                         ui.add(egui::Label::new(
                             path.file_name().unwrap().to_string_lossy().to_string(),
                         ))
-                        .on_hover_text(text);
+                        .on_hover_text(path.to_string_lossy().to_string());
                         ui.end_row();
                     }
                     ui.end_row();
@@ -316,12 +307,10 @@ pub(crate) fn ui(state: &mut WindowContext) -> bool {
                             if let Some(path) = &state.scene_file_path {
                                 ui.end_row();
                                 ui.strong("File:");
-                                let text = path.to_string_lossy().to_string();
-
                                 ui.add(egui::Label::new(
                                     path.file_name().unwrap().to_string_lossy().to_string(),
                                 ))
-                                .on_hover_text(text);
+                                .on_hover_text(path.to_string_lossy().to_string());
                             }
                         });
 
@@ -406,7 +395,6 @@ pub(crate) fn ui(state: &mut WindowContext) -> bool {
                     ui.strong("Camera Controls");
                     ui.end_row();
 
-                    // Desktop controls
                     ui.label("Rotate Camera");
                     ui.label("Left click + drag / Touch + drag");
                     ui.end_row();
@@ -491,7 +479,6 @@ enum SetCamera {
     Camera(SceneCamera),
 }
 
-/// 212312321 -> 212.312.321
 fn format_thousands(n: u32) -> String {
     let mut n = n;
     let mut result = String::new();

@@ -1,28 +1,18 @@
 use clap::Parser;
-#[allow(unused_imports)]
-use std::{fmt::Debug, fs::File, path::PathBuf};
-#[allow(unused_imports)]
-use web_splats::{open_window, RenderConfig};
+use std::{fs::File, path::PathBuf};
+use viewer::{open_window, InputSource, RenderConfig};
 
 #[derive(Debug, Parser)]
 #[command(author, version, about)]
 struct Opt {
-    /// Input file
     input: PathBuf,
-
-    /// Scene json file
     scene: Option<PathBuf>,
-
     #[arg(long, default_value_t = false)]
     no_vsync: bool,
-
-    /// Support HDR rendering
     #[arg(long, default_value_t = false)]
     hdr: bool,
 }
 
-/// check if there is a scene file in the same directory or parent directory as the input file
-#[allow(unused)]
 fn try_find_scene_file(input: &PathBuf, depth: u32) -> Option<PathBuf> {
     if let Some(parent) = input.parent() {
         let scene = parent.join("cameras.json");
@@ -48,10 +38,10 @@ async fn main() {
     }
 
     let input = if opt.input.is_dir() {
-        web_splats::io::InputSource::Path(opt.input.clone())
+        InputSource::Path(opt.input.clone())
     } else {
         let data_file = File::open(&opt.input).unwrap();
-        web_splats::io::InputSource::File(data_file)
+        InputSource::File(data_file)
     };
 
     let scene_file = opt.scene.as_ref().map(|p| File::open(p).unwrap());
@@ -72,7 +62,9 @@ async fn main() {
     )
     .await;
 }
+
 #[cfg(target_arch = "wasm32")]
 fn main() {
-    todo!("not implemented")
+    std::panic::set_hook(Box::new(console_error_panic_hook::hook));
+    console_log::init().expect("could not initialize logger");
 }

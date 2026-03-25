@@ -1,0 +1,22 @@
+[package]
+name = "video"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+description.workspace = true
+
+[[bin]]
+name = "video"
+path = "src/main.rs"
+
+[dependencies]
+splats_core = { path = "../splats_core" }
+renderer = { path = "../renderer" }
+image.workspace = true
+indicatif.workspace = true
+clap.workspace = true
+pollster.workspace = true
+wgpu.workspace = true
+cgmath.workspace = true
+env_logger.workspace = true
+futures-intrusive.workspace = true

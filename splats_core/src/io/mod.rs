@@ -1,5 +1,6 @@
-#[cfg(feature = "npz")]
-use std::io::BufReader;
+mod utils;
+pub use utils::*;
+
 use std::io::{Read, Seek};
 use std::path::PathBuf;
 
@@ -7,16 +8,11 @@ use bytemuck::Zeroable;
 use cgmath::{Array, EuclideanSpace, InnerSpace, Point3, Vector3};
 use half::f16;
 
-use crate::pointcloud::{Aabb, Covariance3D, Gaussian, GaussianCompressed, GaussianQuantization};
-
-#[cfg(feature = "npz")]
-use self::npz::NpzReader;
+use crate::pointcloud::{Aabb, Covariance3D, Gaussian, GaussianQuantization};
 
 use self::ply::PlyReader;
 use self::sog::SogReader;
 
-#[cfg(feature = "npz")]
-pub mod npz;
 pub mod ply;
 pub mod sog;
 
@@ -62,8 +58,6 @@ impl GenericGaussianPointCloud {
                     let mut ply_reader = PlyReader::new(f)?;
                     return ply_reader.read();
                 }
-                // Both SOG and NPZ are zip files.
-                // We check if it is a SOG file by looking for "meta.json"
                 if signature.starts_with(SogReader::magic_bytes()) {
                     let is_sog = {
                         let mut archive = zip::ZipArchive::new(&mut f);
@@ -77,13 +71,6 @@ impl GenericGaussianPointCloud {
                     if is_sog {
                         let mut sog_reader = SogReader::new_zip(f)?;
                         return sog_reader.read();
-                    }
-
-                    #[cfg(feature = "npz")]
-                    {
-                        let mut reader = BufReader::new(f);
-                        let mut npz_reader = NpzReader::new(&mut reader)?;
-                        return npz_reader.read();
                     }
                 }
                 return Err(anyhow::anyhow!("Unknown file format"));
@@ -104,7 +91,27 @@ impl GenericGaussianPointCloud {
         }
     }
 
-    fn new(
+    pub fn gaussian_buffer(&self) -> &[u8] {
+        &self.gaussians
+    }
+
+    pub fn sh_coefs_buffer(&self) -> &[u8] {
+        &self.sh_coefs
+    }
+
+    pub fn gaussians(&self) -> Option<&[Gaussian]> {
+        if self.compressed {
+            None
+        } else {
+            bytemuck::cast_slice::<u8, Gaussian>(&self.gaussians).into()
+        }
+    }
+
+    pub fn compressed(&self) -> bool {
+        self.compressed
+    }
+
+    pub(crate) fn new(
         gaussians: Vec<Gaussian>,
         sh_coefs: Vec<[[f16; 3]; 16]>,
         sh_deg: u32,
@@ -147,85 +154,8 @@ impl GenericGaussianPointCloud {
             compressed: false,
         }
     }
-
-    #[cfg(feature = "npz")]
-    fn new_compressed(
-        gaussians: Vec<GaussianCompressed>,
-        sh_coefs: Vec<u8>,
-        sh_deg: u32,
-        num_points: usize,
-        kernel_size: Option<f32>,
-        mip_splatting: Option<bool>,
-        background_color: Option<[f32; 3]>,
-        covars: Option<Vec<Covariance3D>>,
-        quantization: Option<GaussianQuantization>,
-    ) -> Self {
-        let mut bbox: Aabb<f32> = Aabb::unit();
-        for v in &gaussians {
-            bbox.grow(&v.xyz);
-        }
-
-        let (center, mut up) = plane_from_points(
-            gaussians
-                .iter()
-                .map(|g| g.xyz.cast().unwrap())
-                .collect::<Vec<Point3<f32>>>()
-                .as_slice(),
-        );
-
-        if bbox.radius() < 10. {
-            up = None;
-        }
-        Self {
-            gaussians: bytemuck::cast_slice(&gaussians).to_vec(),
-            sh_coefs: bytemuck::cast_slice(&sh_coefs).to_vec(),
-            sh_deg,
-            num_points,
-            kernel_size,
-            mip_splatting,
-            background_color,
-            covars,
-            quantization,
-            up: up,
-            center,
-            aabb: bbox,
-            compressed: true,
-        }
-    }
-
-    pub fn gaussians(&self) -> anyhow::Result<&[Gaussian]> {
-        if self.compressed {
-            Err(anyhow::anyhow!("Gaussians are compressed"))
-        } else {
-            Ok(bytemuck::cast_slice(&self.gaussians))
-        }
-    }
-
-    pub fn gaussians_compressed(&self) -> anyhow::Result<&[GaussianCompressed]> {
-        if self.compressed {
-            Err(anyhow::anyhow!("Gaussians are compressed"))
-        } else {
-            Ok(bytemuck::cast_slice(&self.gaussians))
-        }
-    }
-
-    pub fn sh_coefs_buffer(&self) -> &[u8] {
-        &self.sh_coefs
-    }
-
-    pub fn gaussian_buffer(&self) -> &[u8] {
-        &self.gaussians
-    }
-
-    pub fn compressed(&self) -> bool {
-        self.compressed
-    }
 }
 
-// Fit a plane to a collection of points.
-// Fast, and accurate to within a few degrees.
-// Returns None if the points do not span a plane.
-// see http://www.ilikebigbits.com/2017_09_25_plane_from_points_2.html
 fn plane_from_points(points: &[Point3<f32>]) -> (Point3<f32>, Option<Vector3<f32>>) {
     let n = points.len();
 
@@ -242,7 +172,6 @@ fn plane_from_points(points: &[Point3<f32>]) -> (Point3<f32>, Option<Vector3<f32
         return (centroid, None);
     }
 
-    // Calculate full 3x3 covariance matrix, excluding symmetries:
     let mut xx = 0.0;
     let mut xy = 0.0;
     let mut xz = 0.0;

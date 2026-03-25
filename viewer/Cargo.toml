@@ -1,0 +1,40 @@
+[package]
+name = "viewer"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+description.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+splats_core = { path = "../splats_core" }
+renderer = { path = "../renderer" }
+wgpu.workspace = true
+winit.workspace = true
+cgmath.workspace = true
+bytemuck.workspace = true
+half.workspace = true
+rayon.workspace = true
+log.workspace = true
+egui.workspace = true
+egui-wgpu.workspace = true
+egui-winit.workspace = true
+egui_plot.workspace = true
+rand.workspace = true
+pollster.workspace = true
+anyhow.workspace = true
+env_logger.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+clap.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen.workspace = true
+console_error_panic_hook.workspace = true
+wasm-bindgen-futures.workspace = true
+console_log.workspace = true
+web-time.workspace = true
+web-sys.workspace = true
+js-sys.workspace = true

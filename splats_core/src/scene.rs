@@ -88,8 +88,6 @@ impl Into<PerspectiveCamera> for SceneCamera {
         let fovy = focal2fov(self.fy, self.height as f32);
         let mut rot = Matrix3::from(self.rotation);
         if rot.determinant() < 0. {
-            // make sure determinant is 1
-            // flip y axis if determinant is -1
             rot.x[1] = -rot.x[1];
             rot.y[1] = -rot.y[1];
             rot.z[1] = -rot.z[1];
@@ -110,7 +108,6 @@ impl Into<PerspectiveCamera> for SceneCamera {
 #[derive(Debug)]
 pub struct Scene {
     cameras: HashMap<usize, SceneCamera>,
-    /// maximum distance between two cameras
     extend: f32,
 }
 
@@ -137,8 +134,6 @@ impl Scene {
         let mut reader = BufReader::new(file);
         let mut cameras: Vec<SceneCamera> = serde_json::from_reader(&mut reader)?;
         for (i, c) in cameras.iter_mut().enumerate() {
-            // according to Kerbl et al "3D Gaussian Splatting for Real-Time Radiance Field Rendering"
-            // 7 out of 8 cameras are taken as training images
             c.split = if i % 8 == 0 {
                 Split::Test
             } else {
@@ -174,7 +169,6 @@ impl Scene {
         self.extend
     }
 
-    /// index of nearest camera
     pub fn nearest_camera(&self, pos: Point3<f32>, split: Option<Split>) -> Option<usize> {
         self.cameras
             .iter()
@@ -187,8 +181,6 @@ impl Scene {
     }
 }
 
-/// calculate the maximum distance between any two points
-/// naive implementation with O(n^2)
 fn max_distance(points: Vec<Point3<f32>>) -> f32 {
     let mut max_distance: f32 = 0.;
     for i in 0..points.len() {

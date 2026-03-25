@@ -1,18 +1,16 @@
-use crate::gpu_rs::{GPURSSorter, PointCloudSortStuff};
-use crate::pointcloud::Aabb;
-use crate::utils::GPUStopwatch;
-use crate::{
-    camera::{Camera, PerspectiveCamera, VIEWPORT_Y_FLIP},
-    pointcloud::PointCloud,
-    uniform::UniformBuffer,
-};
+use crate::gpu_pointcloud::GpuPointCloud;
+use crate::gpu_sort::{GPURSSorter, PointCloudSortStuff};
+use crate::stopwatch::GPUStopwatch;
+use crate::uniform::UniformBuffer;
+use splats_core::pointcloud::Aabb;
+use splats_core::pointcloud::Splat;
+use splats_core::{Camera, PerspectiveCamera, VIEWPORT_Y_FLIP};
 
 use std::num::NonZeroU64;
 use std::time::Duration;
 
 use wgpu::{include_wgsl, Extent3d, MultisampleState};
 
-use crate::pointcloud::Splat;
 use cgmath::{EuclideanSpace, Matrix4, Point3, SquareMatrix, Vector2, Vector4};
 use half::f16;
 use rayon::prelude::*;
@@ -47,8 +45,8 @@ impl GaussianRenderer {
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("render pipeline layout"),
             bind_group_layouts: &[
-                &PointCloud::bind_group_layout_render(device), // Needed for points_2d (on binding 2)
-                &GPURSSorter::bind_group_layout_rendering(device), // Needed for indices   (on binding 4)
+                &GpuPointCloud::bind_group_layout_render(device),
+                &GPURSSorter::bind_group_layout_rendering(device),
             ],
             push_constant_ranges: &[],
         });
@@ -188,7 +186,7 @@ impl GaussianRenderer {
         }
     }
 
-    pub(crate) fn camera(&self) -> &UniformBuffer<CameraUniform> {
+    pub fn camera(&self) -> &UniformBuffer<CameraUniform> {
         &self.camera
     }
 
@@ -197,7 +195,7 @@ impl GaussianRenderer {
         encoder: &'a mut wgpu::CommandEncoder,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        pc: &'a PointCloud,
+        pc: &'a GpuPointCloud,
         render_settings: SplattingArgs,
     ) {
         let camera = render_settings.camera;
@@ -211,7 +209,6 @@ impl GaussianRenderer {
         *settings_uniform = SplattingArgsUniform::from_args_and_pc(render_settings, pc);
         self.render_settings.sync(queue);
 
-        // TODO perform this in vertex buffer after draw call
         queue.write_buffer(
             &self.draw_indirect_buffer,
             0,
@@ -242,7 +239,7 @@ impl GaussianRenderer {
         &mut self,
         queue: &wgpu::Queue,
         device: &wgpu::Device,
-        pc: &PointCloud,
+        pc: &GpuPointCloud,
         render_settings: SplattingArgs,
     ) {
         if self.cpu_buffer.is_none()
@@ -263,60 +260,34 @@ impl GaussianRenderer {
             .projection
             .focal(render_settings.viewport);
 
-        let sh_deg = render_settings.max_sh_deg;
-        // let W = view.transpose(); // In shader W is transpose(view without translation?)
-        // Shader:
-        // let W = transpose(mat3x3<f32>(camera.view[0].xyz, camera.view[1].xyz, camera.view[2].xyz));
-        // In cgmath Matrix4 is column major. view[0] is first column.
-        let w_mat = Matrix4::from_cols(view.x, view.y, view.z, Vector4::new(0., 0., 0., 1.));
-        let w_rot_mat = Matrix4::new(
+        let _sh_deg = render_settings.max_sh_deg;
+
+        let _w_mat = Matrix4::from_cols(view.x, view.y, view.z, Vector4::new(0., 0., 0., 1.));
+        let _w_rot_mat = Matrix4::new(
             view.x.x, view.y.x, view.z.x, 0., view.x.y, view.y.y, view.z.y, 0., view.x.z, view.y.z,
             view.z.z, 0., 0., 0., 0., 1.,
-        ); // Transpose of rotation part approx?
+        );
 
-        // Let's stick to shader logic exactly.
-        // wgsl: W = transpose(mat3x3(view[0].xyz, view[1].xyz, view[2].xyz))
-        // view is world-to-camera? or camera-to-world? Usually view matrix transforms world points to camera space.
-        // In WGSL `camera.view * vec4(...)` suggests view matrix.
+        let gaussians = pc.point_cloud.pc_data.gaussians().unwrap();
+        let _sh_coefs = pc.point_cloud.pc_data.sh_coefs_buffer();
 
-        // Accessing read-only data from pc.pc_data
-        let gaussians = pc.pc_data.gaussians().unwrap();
-        let sh_coefs = pc.pc_data.sh_coefs_buffer();
-
-        // Use rayon for parallel processing
-        // We need to collect results.
-        // Step 1: Filter and Project
         let mut splats: Vec<(Splat, u32)> = gaussians
             .par_iter()
             .enumerate()
-            .filter_map(|(idx, g)| {
+            .filter_map(|(_idx, g)| {
                 let xyz = g.xyz;
                 let opacity = g.opacity.to_f32();
 
-                // Frustum, etc. check (simplified)
                 let p_hom = view * Vector4::new(xyz.x, xyz.y, xyz.z, 1.0);
                 let p_proj = proj * p_hom;
-                let bounds = 1.2 * p_proj.w;
+                let _bounds = 1.2 * p_proj.w;
                 if p_proj.z < 0.0 || p_proj.z > p_proj.w {
                     return None;
-                } // Near/Far plane approximation
+                }
 
-                // Actual projection logic from shader
-                let pos2d = p_proj.truncate() / p_proj.w; // NDC
-                let x = pos2d.x * viewport_vec.x * 0.5 + viewport_vec.x * 0.5; // Screen space?
-                                                                               // Shader uses pos2d directly for some things, and NDC for others.
-                                                                               // But wait, shader output is NDC?
-                                                                               // "v_center = pos2d.xyzw / pos2d.w" -> this is NDC.
-                                                                               // in vs_main: "v_center + offset".
+                let pos2d = p_proj.truncate() / p_proj.w;
+                let _x = pos2d.x * viewport_vec.x * 0.5 + viewport_vec.x * 0.5;
 
-                // Covariance
-                // ... (implement covariance projection)
-                // ... (implement SH)
-
-                // For brevity in this first pass, let's just make points work.
-                // We need full covariance logic for splats to look right.
-
-                // Placeholder: minimal logic to see dots
                 let s = Splat {
                     v: Vector4::new(
                         f16::from_f32(1.0),
@@ -333,22 +304,14 @@ impl GaussianRenderer {
                     ),
                 };
 
-                // Depth for sorting
-                // Shader: sort_depths[store_idx] = bitcast<u32>(zfar - pos2d.z)
-                // We can just use integer depth or raw float for sorting.
-                // We need to return (Splat, depth_key)
-                let depth_key = unsafe { std::mem::transmute::<f32, u32>(p_hom.z) }; // View space Z
+                let depth_key = unsafe { std::mem::transmute::<f32, u32>(p_hom.z) };
 
                 Some((s, depth_key))
             })
             .collect();
 
-        // Step 2: Sort
-        // Radix sort is faster but standard sort is easier for fallback.
         splats.par_sort_unstable_by_key(|(_, d)| *d);
 
-        // Step 3: Copy to buffer
-        // We only need the Splat part.
         let sorted_data: Vec<Splat> = splats.into_iter().map(|(s, _)| s).collect();
 
         if !sorted_data.is_empty() {
@@ -358,7 +321,6 @@ impl GaussianRenderer {
                 bytemuck::cast_slice(&sorted_data),
             );
 
-            // Update draw_indirect_buffer with count
             let indirect_args = wgpu::util::DrawIndirectArgs {
                 vertex_count: 4,
                 instance_count: sorted_data.len() as u32,
@@ -396,7 +358,7 @@ impl GaussianRenderer {
         encoder: &mut wgpu::CommandEncoder,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        pc: &PointCloud,
+        pc: &GpuPointCloud,
         render_settings: SplattingArgs,
         stopwatch: &mut Option<GPUStopwatch>,
     ) {
@@ -419,7 +381,6 @@ impl GaussianRenderer {
             &queue,
         );
 
-        // convert 3D gaussian splats to 2D gaussian splats
         if let Some(stopwatch) = stopwatch {
             stopwatch.start(encoder, "preprocess").unwrap();
         }
@@ -428,7 +389,6 @@ impl GaussianRenderer {
         if let Some(stopwatch) = stopwatch {
             stopwatch.stop(encoder, "preprocess").unwrap();
         }
-        // sort 2d splats
         if render_settings.sort {
             if let Some(stopwatch) = stopwatch {
                 stopwatch.start(encoder, "sorting").unwrap();
@@ -455,7 +415,7 @@ impl GaussianRenderer {
     pub fn render<'rpass>(
         &'rpass self,
         render_pass: &mut wgpu::RenderPass<'rpass>,
-        pc: &'rpass PointCloud,
+        pc: &'rpass GpuPointCloud,
     ) {
         render_pass.set_bind_group(0, pc.render_bind_group(), &[]);
 
@@ -499,7 +459,7 @@ impl GaussianRenderer {
         self.color_format
     }
 
-    pub(crate) fn render_settings(&self) -> &UniformBuffer<SplattingArgsUniform> {
+    pub fn render_settings(&self) -> &UniformBuffer<SplattingArgsUniform> {
         &self.render_settings
     }
 }
@@ -507,15 +467,11 @@ impl GaussianRenderer {
 #[repr(C)]
 #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct CameraUniform {
-    /// the cameras view matrix
     pub(crate) view_matrix: Matrix4<f32>,
-    /// inverse view matrix
     pub(crate) view_inv_matrix: Matrix4<f32>,
 
-    // the cameras projection matrix
     pub(crate) proj_matrix: Matrix4<f32>,
 
-    // inverse projection matrix
     pub(crate) proj_inv_matrix: Matrix4<f32>,
 
     pub(crate) viewport: Vector2<f32>,
@@ -568,9 +524,9 @@ impl PreprocessPipeline {
             bind_group_layouts: &[
                 &UniformBuffer::<CameraUniform>::bind_group_layout(device),
                 &if !compressed {
-                    PointCloud::bind_group_layout(device)
+                    GpuPointCloud::bind_group_layout(device)
                 } else {
-                    PointCloud::bind_group_layout_compressed(device)
+                    GpuPointCloud::bind_group_layout_compressed(device)
                 },
                 &GPURSSorter::bind_group_layout_preprocess(device),
                 &UniformBuffer::<SplattingArgsUniform>::bind_group_layout(device),
@@ -611,7 +567,7 @@ impl PreprocessPipeline {
     fn run<'a>(
         &mut self,
         encoder: &'a mut wgpu::CommandEncoder,
-        pc: &PointCloud,
+        pc: &GpuPointCloud,
         camera: &UniformBuffer<CameraUniform>,
         render_settings: &UniformBuffer<SplattingArgsUniform>,
         sort_bg: &wgpu::BindGroup,
@@ -837,8 +793,7 @@ pub struct SplattingArgsUniform {
 }
 
 impl SplattingArgsUniform {
-    /// replaces values with default values for point cloud
-    pub fn from_args_and_pc(args: SplattingArgs, pc: &PointCloud) -> Self {
+    pub fn from_args_and_pc(args: SplattingArgs, pc: &GpuPointCloud) -> Self {
         Self {
             gaussian_scaling: args.gaussian_scaling,
             max_sh_deg: args.max_sh_deg,

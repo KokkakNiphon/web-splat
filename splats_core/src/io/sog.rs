@@ -7,9 +7,9 @@ use image::DynamicImage;
 use serde::Deserialize;
 use zip::ZipArchive;
 
+use crate::io::utils::build_cov;
 use crate::io::{GenericGaussianPointCloud, PointCloudReader};
 use crate::pointcloud::Gaussian;
-use crate::utils::build_cov;
 
 #[derive(Debug, Deserialize)]
 struct MetaMinMax {
@@ -141,13 +141,11 @@ impl<'a> PointCloudReader for SogReader<'a> {
         }
         let meta = self.meta.as_ref().unwrap();
 
-        // Load means
         let means_l_img = self.source.read_image(&meta.means.files[0])?.to_rgba8();
         let means_u_img = self.source.read_image(&meta.means.files[1])?.to_rgba8();
 
         let width = means_l_img.width();
 
-        // Load scales
         let scales_img = self.source.read_image(&meta.scales.files[0])?.to_rgb8();
         let min_scale = meta
             .scales
@@ -165,13 +163,10 @@ impl<'a> PointCloudReader for SogReader<'a> {
             max_scale
         );
 
-        // Load quats
         let quats_img = self.source.read_image(&meta.quats.files[0])?.to_rgba8();
 
-        // Load sh0
         let sh0_img = self.source.read_image(&meta.sh0.files[0])?.to_rgba8();
 
-        // Load shN if present
         let (shn_centroids_img, shn_labels_img, shn_codebook, shn_bands) =
             if let Some(ref shn) = meta.sh_n {
                 (
@@ -198,7 +193,6 @@ impl<'a> PointCloudReader for SogReader<'a> {
             let x_coord = (i as u32) % width;
             let y_coord = (i as u32) / width;
 
-            // --- Positions ---
             let ml = means_l_img.get_pixel(x_coord, y_coord);
             let mu = means_u_img.get_pixel(x_coord, y_coord);
 
@@ -212,14 +206,12 @@ impl<'a> PointCloudReader for SogReader<'a> {
 
             let pos = Point3::new(Self::unlog(nx), Self::unlog(ny), Self::unlog(nz));
 
-            // --- Scales ---
             let s_pixel = scales_img.get_pixel(x_coord, y_coord);
             let sx = meta.scales.codebook[s_pixel[0] as usize].exp();
             let sy = meta.scales.codebook[s_pixel[1] as usize].exp();
             let sz = meta.scales.codebook[s_pixel[2] as usize].exp();
             let scale = Vector3::new(sx, sy, sz);
 
-            // --- Quats ---
             let q_pixel = quats_img.get_pixel(x_coord, y_coord);
 
             let to_comp = |c: u8| (c as f32 / 255.0 - 0.5) * 2.0 / std::f32::consts::SQRT_2;
@@ -236,10 +228,9 @@ impl<'a> PointCloudReader for SogReader<'a> {
                 1 => Quaternion::new(qa, d, qb, qc),
                 2 => Quaternion::new(qa, qb, d, qc),
                 3 => Quaternion::new(qa, qb, qc, d),
-                _ => Quaternion::new(1.0, 0.0, 0.0, 0.0), // Error fallback
+                _ => Quaternion::new(1.0, 0.0, 0.0, 0.0),
             };
 
-            // --- Opacity ---
             let sh0_pixel = sh0_img.get_pixel(x_coord, y_coord);
             let opacity = sh0_pixel[3] as f32 / 255.0;
 
@@ -251,15 +242,12 @@ impl<'a> PointCloudReader for SogReader<'a> {
                 cov.map(|x| f16::from_f32(x)),
             ));
 
-            // --- SH ---
             let mut sh = [[f16::ZERO; 3]; 16];
 
-            // DC
             sh[0][0] = f16::from_f32(meta.sh0.codebook[sh0_pixel[0] as usize]);
             sh[0][1] = f16::from_f32(meta.sh0.codebook[sh0_pixel[1] as usize]);
             sh[0][2] = f16::from_f32(meta.sh0.codebook[sh0_pixel[2] as usize]);
 
-            // AC
             if let (Some(cent_img), Some(lbl_img), Some(codebook)) = (
                 shn_centroids_img.as_ref(),
                 shn_labels_img.as_ref(),

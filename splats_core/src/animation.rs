@@ -1,12 +1,9 @@
 use splines::{Interpolate, Key};
-#[cfg(not(target_arch = "wasm32"))]
 use std::time::Duration;
-#[cfg(target_arch = "wasm32")]
-use web_time::Duration;
 
 use cgmath::{EuclideanSpace, InnerSpace, Point3, Quaternion, Rad, VectorSpace};
 
-use crate::{camera::PerspectiveCamera, PerspectiveProjection};
+use crate::camera::{PerspectiveCamera, PerspectiveProjection};
 
 pub trait Lerp {
     fn lerp(&self, other: &Self, amount: f32) -> Self;
@@ -110,8 +107,6 @@ impl Interpolate<f32> for PerspectiveCamera {
         b: (f32, Self),
         y: (f32, Self),
     ) -> Self {
-        // unroll quaternion rotations so that the animation always takes the shortest path
-        // this is just a hack...
         let q_unrolled = unroll([x.1.rotation, a.1.rotation, b.1.rotation, y.1.rotation]);
         Self {
             position: Point3::from_vec(Interpolate::cubic_hermite(
@@ -256,7 +251,6 @@ impl<T> Animation<T> {
     pub fn update(&mut self, dt: Duration) -> T {
         match self.time_left.checked_sub(dt) {
             Some(new_left) => {
-                // set time left
                 self.time_left = new_left;
             }
             None => {
@@ -289,7 +283,6 @@ impl<T> Animation<T> {
     }
 }
 
-/// unroll quaternion rotations so that the animation always takes the shortest path
 fn unroll(rot: [Quaternion<f32>; 4]) -> [Quaternion<f32>; 4] {
     let mut rot = rot;
     if rot[0].s < 0. {

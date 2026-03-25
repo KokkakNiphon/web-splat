@@ -7,10 +7,8 @@ use std::io::{self, BufReader, Read, Seek};
 use byteorder::{BigEndian, ByteOrder, LittleEndian, ReadBytesExt};
 use cgmath::{InnerSpace, Point3, Quaternion, Vector3};
 
-use crate::{
-    pointcloud::Gaussian,
-    utils::{build_cov, sh_deg_from_num_coefs, sigmoid},
-};
+use crate::io::utils::{build_cov, sh_deg_from_num_coefs, sigmoid};
+use crate::pointcloud::Gaussian;
 
 use super::{GenericGaussianPointCloud, PointCloudReader};
 
@@ -54,9 +52,6 @@ impl<R: io::Read + io::Seek> PlyReader<R> {
         let mut pos = [0.; 3];
         self.reader.read_f32_into::<B>(&mut pos)?;
 
-        // skip normals
-        // for what ever reason it is faster to call read than seek ...
-        // so we just read them and never use them again
         let mut _normals = [0.; 3];
         self.reader.read_f32_into::<B>(&mut _normals)?;
 
@@ -67,7 +62,6 @@ impl<R: io::Read + io::Seek> PlyReader<R> {
         self.reader
             .read_f32_into::<B>(&mut sh_rest[..(num_coefs - 1) * 3])?;
 
-        // higher order coefficients are stored with channel first (shape:[N,3,C])
         for i in 0..(num_coefs - 1) {
             for j in 0..3 {
                 sh[i + 1][j] = sh_rest[j * (num_coefs - 1) + i];

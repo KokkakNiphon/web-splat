@@ -1,7 +1,8 @@
 use cgmath::*;
 use std::hash::{Hash, Hasher};
 
-use crate::{animation::Lerp, pointcloud::Aabb};
+use crate::animation::Lerp;
+use crate::pointcloud::Aabb;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PerspectiveCamera {
@@ -24,7 +25,6 @@ impl PerspectiveCamera {
     }
 
     pub fn fit_near_far(&mut self, aabb: &Aabb<f32>) {
-        // set camera near and far plane
         let center = aabb.center();
         let radius = aabb.radius();
         let distance = self.position.distance(center);
@@ -43,8 +43,6 @@ impl Hash for PerspectiveCamera {
 }
 
 impl Lerp for PerspectiveCamera {
-    // using SPLIT interpolation to interpolate between two cameras
-    // see Kim et al. "A general construction scheme for unit quaternion curves with simple high order derivatives."
     fn lerp(&self, other: &Self, amount: f32) -> Self {
         PerspectiveCamera {
             position: Point3::from_vec(
@@ -88,8 +86,6 @@ pub struct PerspectiveProjection {
     pub fovy: Rad<f32>,
     pub znear: f32,
     pub zfar: f32,
-    /// fov ratio to viewport ratio
-    /// needed for camera viewport resize
     pub(crate) fov2view_ratio: f32,
 }
 
@@ -143,7 +139,7 @@ impl PerspectiveProjection {
         }
     }
 
-    pub(crate) fn focal(&self, viewport: Vector2<u32>) -> Vector2<f32> {
+    pub fn focal(&self, viewport: Vector2<u32>) -> Vector2<f32> {
         let viewport: Vector2<f32> = viewport.cast().unwrap();
         return Vector2::new(
             fov2focal(self.fovx, viewport.x),

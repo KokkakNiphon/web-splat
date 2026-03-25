@@ -1,0 +1,21 @@
+[package]
+name = "renderer"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+description.workspace = true
+
+[dependencies]
+splats_core = { path = "../splats_core" }
+wgpu.workspace = true
+cgmath.workspace = true
+bytemuck.workspace = true
+half.workspace = true
+rayon.workspace = true
+log.workspace = true
+egui-wgpu.workspace = true
+egui.workspace = true
+egui-winit.workspace = true
+winit.workspace = true
+futures-intrusive.workspace = true
+anyhow.workspace = true

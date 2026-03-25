@@ -3,43 +3,34 @@ use clap::Parser;
 use half::f16;
 use image::{ImageBuffer, Rgba};
 use indicatif::{ProgressBar, ProgressIterator, ProgressStyle};
-#[allow(unused_imports)]
 use std::{fs::File, path::PathBuf, time::Duration};
-#[allow(unused_imports)]
-use web_splats::{
-    io::GenericGaussianPointCloud, GaussianRenderer, PerspectiveCamera, PointCloud, Scene,
-    SceneCamera, SplattingArgs, Split, WGPUContext,
-};
+
+use renderer::{GaussianRenderer, GpuPointCloud, SplattingArgs, WGPUContext};
+use splats_core::camera::PerspectiveCamera;
+use splats_core::io::{GenericGaussianPointCloud, InputSource};
+use splats_core::scene::{Scene, SceneCamera, Split};
 
 #[derive(Debug, Parser)]
 #[command(author, version)]
 #[command(about = "Dataset offline renderer. Renders to PNG files", long_about = None)]
 struct Opt {
-    /// input file
     input: PathBuf,
-
-    /// scene json file
     scene: PathBuf,
-
-    /// image output directory
     img_out: PathBuf,
-
-    /// maximum allowed Spherical Harmonics (SH) degree
     #[arg(long, default_value_t = 3)]
     max_sh_deg: u32,
 }
 
-#[allow(unused)]
 async fn render_views(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     renderer: &mut GaussianRenderer,
-    pc: &mut PointCloud,
+    pc: &mut GpuPointCloud,
     cameras: Vec<SceneCamera>,
     img_out: &PathBuf,
     split: &str,
 ) {
-    let img_out = img_out.join(&split);
+    let img_out = img_out.join(split);
     println!("saving images to '{}'", img_out.to_string_lossy());
     std::fs::create_dir_all(img_out.clone()).unwrap();
 
@@ -56,9 +47,9 @@ async fn render_views(
         let mut resolution: Vector2<u32> = Vector2::new(s.width, s.height);
 
         if resolution.x > 1600 {
-            let s = resolution.x as f32 / 1600.;
+            let scale = resolution.x as f32 / 1600.;
             resolution.x = 1600;
-            resolution.y = (resolution.y as f32 / s) as u32;
+            resolution.y = (resolution.y as f32 / scale) as u32;
         }
 
         let target = device.create_texture(&wgpu::TextureDescriptor {
@@ -88,9 +79,9 @@ async fn render_views(
             &mut encoder,
             device,
             queue,
-            &pc,
+            pc,
             SplattingArgs {
-                camera: camera,
+                camera,
                 viewport: resolution,
                 gaussian_scaling: 1.,
                 max_sh_deg: pc.sh_deg(),
@@ -121,7 +112,7 @@ async fn render_views(
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
-            renderer.render(&mut render_pass, &pc);
+            renderer.render(&mut render_pass, pc);
         }
         queue.submit(std::iter::once(encoder.finish()));
         let img = download_texture(&target, device, queue).await;
@@ -129,16 +120,13 @@ async fn render_views(
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[pollster::main]
 async fn main() {
-    #[cfg(not(target_arch = "wasm32"))]
     env_logger::init();
     let opt = Opt::parse();
 
     println!("reading scene file '{}'", opt.scene.to_string_lossy());
 
-    // TODO this is suboptimal as it is never closed
     let ply_file = File::open(&opt.input).unwrap();
     let scene_file = File::open(opt.scene).unwrap();
 
@@ -150,15 +138,14 @@ async fn main() {
 
     println!("reading point cloud file '{}'", opt.input.to_string_lossy());
 
-    let pc_raw =
-        GenericGaussianPointCloud::load(web_splats::io::InputSource::File(ply_file)).unwrap();
-    let mut pc = PointCloud::new(&device, pc_raw).unwrap();
+    let pc_raw = GenericGaussianPointCloud::load(InputSource::File(ply_file)).unwrap();
+    let mut pc = GpuPointCloud::new(&device, pc_raw).unwrap();
 
     let render_format = wgpu::TextureFormat::Rgba16Float;
 
     let mut renderer = GaussianRenderer::new(
-        &device,
-        &queue,
+        device,
+        queue,
         render_format,
         pc.sh_deg(),
         pc.compressed(),
@@ -188,10 +175,6 @@ async fn main() {
     .await;
 
     println!("done!");
-}
-#[cfg(target_arch = "wasm32")]
-fn main() {
-    todo!("not implemented")
 }
 
 pub async fn download_texture(

@@ -1,34 +1,29 @@
 use cgmath::Vector2;
 use clap::Parser;
-#[allow(unused_imports)]
 use std::{
     fs::File,
     path::PathBuf,
     time::{Duration, Instant},
 };
-#[allow(unused_imports)]
-use web_splats::{
-    io, GaussianRenderer, PerspectiveCamera, PointCloud, Scene, SceneCamera, SplattingArgs, Split,
-    WGPUContext,
-};
+
+use renderer::{GaussianRenderer, GpuPointCloud, SplattingArgs, WGPUContext};
+use splats_core::camera::PerspectiveCamera;
+use splats_core::io::{GenericGaussianPointCloud, InputSource};
+use splats_core::scene::{Scene, SceneCamera, Split};
 
 #[derive(Debug, Parser)]
 #[command(author, version)]
-#[command(about = "Dataset offline renderer. Renders to PNG files", long_about = None)]
+#[command(about = "Benchmark rendering performance", long_about = None)]
 struct Opt {
-    /// input file
     input: PathBuf,
-
-    /// scene json file
     scene: PathBuf,
 }
 
-#[allow(unused)]
 async fn render_views(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     renderer: &mut GaussianRenderer,
-    pc: &PointCloud,
+    pc: &GpuPointCloud,
     cameras: Vec<SceneCamera>,
 ) {
     let resolution: Vector2<u32> = Vector2::new(2048, 2048);
@@ -55,14 +50,13 @@ async fn render_views(
     });
     let mut camera: PerspectiveCamera = cameras[0].clone().into();
     camera.fit_near_far(pc.bbox());
-    // first render to lazy init sorter stuff
     renderer.prepare(
         &mut encoder,
         device,
         queue,
-        &pc,
+        pc,
         SplattingArgs {
-            camera: camera,
+            camera,
             viewport: resolution,
             gaussian_scaling: 1.,
             max_sh_deg: pc.sh_deg(),
@@ -93,26 +87,25 @@ async fn render_views(
             timestamp_writes: None,
             occlusion_query_set: None,
         });
-        renderer.render(&mut render_pass, &pc);
+        renderer.render(&mut render_pass, pc);
     }
     queue.submit(std::iter::once(encoder.finish()));
 
     let num_samples = 10;
-    for (i, s) in cameras.iter().enumerate() {
+    for s in cameras.iter() {
         for _ in 0..num_samples {
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("render encoder"),
             });
             let mut camera: PerspectiveCamera = s.clone().into();
             camera.fit_near_far(pc.bbox());
-            // first render to lazy init sorter stuff
             renderer.prepare(
                 &mut encoder,
                 device,
                 queue,
-                &pc,
+                pc,
                 SplattingArgs {
-                    camera: camera,
+                    camera,
                     viewport: resolution,
                     gaussian_scaling: 1.,
                     max_sh_deg: pc.sh_deg(),
@@ -143,7 +136,7 @@ async fn render_views(
                     timestamp_writes: None,
                     occlusion_query_set: None,
                 });
-                renderer.render(&mut render_pass, &pc);
+                renderer.render(&mut render_pass, pc);
             }
             queue.submit(std::iter::once(encoder.finish()));
         }
@@ -157,17 +150,14 @@ async fn render_views(
     );
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[pollster::main]
 async fn main() {
-    #[cfg(not(target_arch = "wasm32"))]
     env_logger::init();
     let opt = Opt::parse();
 
     println!("reading scene file '{}'", opt.scene.to_string_lossy());
 
     let scene_file = File::open(opt.scene).unwrap();
-
     let scene = Scene::from_json(scene_file).unwrap();
 
     let wgpu_context = WGPUContext::new_instance().await;
@@ -179,8 +169,8 @@ async fn main() {
     let file = File::open(&opt.input).unwrap();
     let mut reader = std::io::BufReader::new(file);
 
-    let pc_raw = io::GenericGaussianPointCloud::load(io::InputSource::File(&mut reader)).unwrap();
-    let pc = PointCloud::new(&device, pc_raw).unwrap();
+    let pc_raw = GenericGaussianPointCloud::load(InputSource::File(&mut reader)).unwrap();
+    let pc = GpuPointCloud::new(device, pc_raw).unwrap();
 
     let mut renderer = GaussianRenderer::new(
         device,
@@ -200,9 +190,4 @@ async fn main() {
         scene.cameras(Some(Split::Train)),
     )
     .await;
-}
-
-#[cfg(target_arch = "wasm32")]
-fn main() {
-    todo!("not implemented")
 }
