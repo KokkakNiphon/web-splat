@@ -93,27 +93,12 @@ impl GenericGaussianPointCloud {
                     let mut sog_reader = SogReader::new(path)?;
                     return sog_reader.read();
                 } else {
-                    // Fallback to opening file
-                    let f = std::fs::File::open(path)?;
-                    // But R needs to be std::fs::File?
-                    // The generic R is defined by the caller.
-                    // If InputSource::Path is used, R is not really used in this branch.
-                    // However, to convert to InputSource::File(f), f must match R.
-                    // This only works if R = std::fs::File.
-                    // If R is something else, we cannot open a path into R.
-
-                    // Helper: recursion requires R to be File.
-                    // Since we can't ensure R is File, we can't recursively call load with File(f).
-                    // We should implement load for Path separately or require R to be inferred?
-
-                    // Solution: Just call load(InputSource::File(std::fs::File::open(path)?)) BUT
-                    // This requires R to be File.
-                    // If the caller calls load::<File>(Path(...)), it works.
-                    // If the caller calls load::<Cursor>(Path(...)), it fails to compile/run this branch?
-                    // Actually, we can just error if it's not a directory because SOG must be a directory.
-                    // If it's a file, the caller should have opened it or we update usage.
-
-                    return Err(anyhow::anyhow!("Only directory paths (SOG) are supported via InputSource::Path. For files, open them and use InputSource::File."));
+                    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+                    if ext == "ply" {
+                        let f = std::fs::File::open(path)?;
+                        return Self::load(InputSource::File(f));
+                    }
+                    return Err(anyhow::anyhow!("Only .ply files and directory paths (SOG) are supported via InputSource::Path. For other files, open them and use InputSource::File."));
                 }
             }
         }

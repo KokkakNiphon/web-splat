@@ -4,11 +4,11 @@ use std::{
     sync::Arc,
 };
 
-#[cfg(target_arch = "wasm32")]
-use web_time::{Duration, Instant};
 use renderer::Display;
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::{Duration, Instant};
+#[cfg(target_arch = "wasm32")]
+use web_time::{Duration, Instant};
 use wgpu::Backends;
 
 use cgmath::{Deg, EuclideanSpace, Point3, Quaternion, UlpsEq, Vector2, Vector3};
@@ -23,7 +23,7 @@ use utils::RingBuffer;
 use wasm_bindgen::prelude::wasm_bindgen;
 use winit::{
     dpi::{LogicalSize, PhysicalSize},
-    event::{DeviceEvent, ElementState, Event, WindowEvent, TouchPhase as WinitTouchPhase},
+    event::{DeviceEvent, ElementState, Event, TouchPhase as WinitTouchPhase, WindowEvent},
     event_loop::{ControlFlow, EventLoop},
     keyboard::{KeyCode, PhysicalKey},
     window::Window,
@@ -92,28 +92,25 @@ impl WGPUContext {
         let adapter_limits = adapter.limits();
 
         let (device, queue) = adapter
-            .request_device(
-                &wgpu::DeviceDescriptor {
-                    required_features,
-                    #[cfg(not(target_arch = "wasm32"))]
-                    required_limits: wgpu::Limits {
-                        max_storage_buffer_binding_size: adapter_limits
-                            .max_storage_buffer_binding_size,
-                        max_storage_buffers_per_shader_stage: 12,
-                        max_compute_workgroup_storage_size: 1 << 15,
-                        ..adapter_limits
-                    },
-
-                    #[cfg(target_arch = "wasm32")]
-                    required_limits: wgpu::Limits {
-                        max_compute_workgroup_storage_size: 1 << 15,
-                        ..adapter_limits
-                    },
-                    label: None,
-                    memory_hints: wgpu::MemoryHints::Performance,
-                    trace: wgpu::Trace::Off,
+            .request_device(&wgpu::DeviceDescriptor {
+                required_features,
+                #[cfg(not(target_arch = "wasm32"))]
+                required_limits: wgpu::Limits {
+                    max_storage_buffer_binding_size: adapter_limits.max_storage_buffer_binding_size,
+                    max_storage_buffers_per_shader_stage: 12,
+                    max_compute_workgroup_storage_size: 1 << 15,
+                    ..adapter_limits
                 },
-            )
+
+                #[cfg(target_arch = "wasm32")]
+                required_limits: wgpu::Limits {
+                    max_compute_workgroup_storage_size: 1 << 15,
+                    ..adapter_limits
+                },
+                label: None,
+                memory_hints: wgpu::MemoryHints::Performance,
+                trace: wgpu::Trace::Off,
+            })
             .await
             .unwrap();
 
@@ -215,9 +212,15 @@ impl WindowContext {
         let pc = PointCloud::new(&device, pc_raw)?;
         log::info!("loaded point cloud with {:} points", pc.num_points());
 
-        let renderer =
-            GaussianRenderer::new(&device, &queue, render_format, pc.sh_deg(), pc.compressed(), wgpu_context.adapter.get_info().backend)
-                .await;
+        let renderer = GaussianRenderer::new(
+            &device,
+            &queue,
+            render_format,
+            pc.sh_deg(),
+            pc.compressed(),
+            wgpu_context.adapter.get_info().backend,
+        )
+        .await;
 
         let aabb = pc.bbox();
         let aspect = size.width as f32 / size.height as f32;
@@ -354,7 +357,7 @@ impl WindowContext {
     }
 
     /// returns whether the sceen changed and we need a redraw
-    fn update(&mut self, dt: Duration)  {
+    fn update(&mut self, dt: Duration) {
         // ema fps update
         let fps = 1.0 / dt.as_secs_f32();
         if self.fps.is_nan() || self.fps.is_infinite() {
@@ -505,7 +508,6 @@ impl WindowContext {
                 .forget_lifetime();
             self.ui_renderer.render(&mut render_pass, state);
         }
-
 
         if let Some(ui_state) = ui_state {
             self.ui_renderer.cleanup(ui_state)
@@ -658,13 +660,13 @@ pub async fn open_window<R: Read + Seek + Send + Sync + 'static>(
     // };
     let window_size = LogicalSize::new(800, 600);
     let window_attributes = Window::default_attributes()
-        .with_inner_size( window_size)
+        .with_inner_size(window_size)
         .with_title(format!(
             "{} ({})",
             env!("CARGO_PKG_NAME"),
             env!("CARGO_PKG_VERSION")
         ));
-        
+
     #[allow(deprecated)]
     let window = event_loop.create_window(window_attributes).unwrap();
 

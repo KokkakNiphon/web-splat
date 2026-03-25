@@ -31,6 +31,12 @@ To load [compressed npz files](https://github.com/KeKsBoTer/c3dgs) the `npz` fea
 cargo run --release --features npz --bin viewer point_cloud.npz cameras.json
 ```
 
+To load [.sog files](https://github.com/KeKsBoTer/c3dgs), use:
+
+```
+cargo run --release --bin viewer scene.sog
+```
+
 <details>
   <summary>Usage</summary> 
     3D Gaussian Splatting Viewer

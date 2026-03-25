@@ -3,6 +3,7 @@
 public/scenes
 /target
 *.ply
+*.sog
 *.json
 *.npz
 **/*.png

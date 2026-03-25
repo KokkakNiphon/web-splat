@@ -130,10 +130,7 @@ impl GPURSSorter {
             );
             return cur_sorter;
         } else {
-            log::info!(
-                "Created a sorter with subgroup size {}\n",
-                sg_size
-            );
+            log::info!("Created a sorter with subgroup size {}\n", sg_size);
             return Self::new_with_sg_size(device, sg_size);
         }
     }
