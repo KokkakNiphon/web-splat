@@ -60,7 +60,7 @@ impl GenericGaussianPointCloud {
                 }
                 if signature.starts_with(SogReader::magic_bytes()) {
                     let is_sog = {
-                        let mut archive = zip::ZipArchive::new(&mut f);
+                        let archive = zip::ZipArchive::new(&mut f);
                         match archive {
                             Ok(mut a) => a.by_name("meta.json").is_ok(),
                             Err(_) => false,

@@ -226,6 +226,7 @@ impl CameraController {
         self.touch_state.last_touch_count = touch_count;
     }
 
+    #[allow(dead_code)]
     pub fn clear_touch_state(&mut self) {
         self.touch_state.touches.clear();
         self.touch_state.last_touch_count = 0;

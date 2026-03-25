@@ -5,10 +5,12 @@ use wgpu::util::DeviceExt;
 
 pub struct GpuPointCloud {
     pub point_cloud: PointCloud,
+    #[allow(dead_code)]
     splat_2d_buffer: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     render_bind_group: wgpu::BindGroup,
     background_color: Option<wgpu::Color>,
+    #[allow(dead_code)]
     quantization_uniform: Option<UniformBuffer<GaussianQuantization>>,
 }
 

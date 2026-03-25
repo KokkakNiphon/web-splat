@@ -10,7 +10,6 @@ use std::{
 
 use renderer::{GaussianRenderer, GpuPointCloud, SplattingArgs, WGPUContext};
 use splats_core::animation::{Animation, TrackingShot};
-use splats_core::camera::PerspectiveCamera;
 use splats_core::io::{GenericGaussianPointCloud, InputSource};
 use splats_core::scene::{Scene, SceneCamera};
 
@@ -221,7 +220,7 @@ pub async fn download_texture(
 
     encoder.copy_texture_to_buffer(
         texture.as_image_copy(),
-        wgpu::ImageCopyBuffer {
+        wgpu::TexelCopyBufferInfo {
             buffer: &staging_buffer,
             layout: wgpu::TexelCopyBufferLayout {
                 offset: 0,

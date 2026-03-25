@@ -141,7 +141,7 @@ async fn render_views(
             queue.submit(std::iter::once(encoder.finish()));
         }
     }
-    device.poll(wgpu::MaintainBase::Wait);
+    let _ = device.poll(wgpu::MaintainBase::Wait);
     let end = Instant::now();
     let duration = end - start;
     println!(

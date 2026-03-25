@@ -36,7 +36,7 @@ use winit::{
 
 use controller::{CameraController, Touch, TouchPhase};
 use splats_core::animation::{Animation, TrackingShot, Transition};
-use splats_core::camera::{Camera, PerspectiveCamera, PerspectiveProjection};
+use splats_core::camera::{PerspectiveCamera, PerspectiveProjection};
 pub use splats_core::io::{GenericGaussianPointCloud, InputSource};
 use splats_core::scene::{Scene, SceneCamera, Split};
 
@@ -73,7 +73,7 @@ pub struct WindowContext {
     splatting_args: SplattingArgs,
 
     saved_cameras: Vec<SceneCamera>,
-    #[cfg(feature = "video")]
+    #[allow(dead_code)]
     cameras_save_path: String,
     stopwatch: Option<GPUStopwatch>,
 }
@@ -208,7 +208,6 @@ impl WindowContext {
             ui_visible: true,
             display,
             saved_cameras: Vec::new(),
-            #[cfg(feature = "video")]
             cameras_save_path: "cameras_saved.json".to_string(),
             animation: None,
             scene: None,

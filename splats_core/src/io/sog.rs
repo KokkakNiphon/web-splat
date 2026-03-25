@@ -12,6 +12,7 @@ use crate::io::{GenericGaussianPointCloud, PointCloudReader};
 use crate::pointcloud::Gaussian;
 
 #[derive(Debug, Deserialize)]
+#[allow(dead_code)]
 struct MetaMinMax {
     mins: [f32; 3],
     maxs: [f32; 3],
@@ -44,6 +45,7 @@ struct MetaSh0 {
 
 #[derive(Debug, Deserialize)]
 struct MetaShN {
+    #[allow(dead_code)]
     count: usize,
     bands: usize,
     codebook: Vec<f32>,
@@ -52,9 +54,11 @@ struct MetaShN {
 
 #[derive(Debug, Deserialize)]
 struct Meta {
+    #[allow(dead_code)]
     version: u32,
     count: usize,
     #[serde(default)]
+    #[allow(dead_code)]
     antialias: bool,
     means: MetaMeans,
     scales: MetaScales,

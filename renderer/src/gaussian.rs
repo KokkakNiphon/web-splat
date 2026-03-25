@@ -255,7 +255,7 @@ impl GaussianRenderer {
         let proj = render_settings.camera.proj_matrix();
         let viewport = render_settings.viewport;
         let viewport_vec = Vector2::new(viewport.x as f32, viewport.y as f32);
-        let focal = render_settings
+        let _focal = render_settings
             .camera
             .projection
             .focal(render_settings.viewport);
@@ -304,7 +304,7 @@ impl GaussianRenderer {
                     ),
                 };
 
-                let depth_key = unsafe { std::mem::transmute::<f32, u32>(p_hom.z) };
+                let depth_key = f32::to_bits(p_hom.z);
 
                 Some((s, depth_key))
             })
